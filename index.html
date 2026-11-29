@@ -2269,6 +2269,7 @@ async function saveEdit(){
   if(dnaOn&&date>ds(new Date())){errEl.textContent='A future booking cannot be marked as Did Not Attend.';errEl.style.display='block';return;}
   const idx=S.bookings.findIndex(b=>b.id===editId);
   if(idx>-1){
+    const prevBooking={...S.bookings[idx]}; // snapshot BEFORE the edit is applied
     const editedNote=editCouples?note+' & '+partner:note;
     const updated={...S.bookings[idx],date,start:from,end:to,
       note:editedNote,
@@ -2289,9 +2290,12 @@ async function saveEdit(){
       S.bookings.sort((a,b)=>(a.date+a.start).localeCompare(b.date+b.start));
       closeEdit();draw();renderCosts();
       if(document.getElementById('clients-body')) renderClients();
+      // If the date or start time changed, offer to text the client about the move
+      if(prevBooking.date!==updated.date||prevBooking.start!==updated.start){
+        offerMovedSMS(prevBooking,updated);
+      }
       // If a new partner was just added to a couples booking, offer confirmation SMS
-      const prevBooking=S.bookings.find(b=>b.id===editId);
-      const wasNotCouples=prevBooking&&!prevBooking.couples;
+      const wasNotCouples=!prevBooking.couples;
       const nowCouples=updated.couples&&updated.client2;
       const tm=getTM();
       if(nowCouples&&wasNotCouples&&tm.enabled&&tm.user&&tm.key){
@@ -4961,6 +4965,7 @@ function renderSMSLog(){
       :entry.type==='cancelled'?'❌ Cancellation'
       :entry.type==='zoom-email'?'📧 Zoom email'
       :entry.type==='zoom-confirm'?'📹 Zoom SMS'
+      :entry.type==='moved'?'🔁 Moved'
       :entry.auto?'🤖 Auto-reminder'
       :entry.type==='confirm'?'✅ Confirmation'
       :'📱 Reminder';
@@ -5246,6 +5251,7 @@ async function sendToHousehold(bk,mode){
   const fallback=()=>{
     const plain={...bk,householdRef:''};
     if(mode==='remind') openSMS(bk.id,true);
+    else if(mode==='moved') openMovedPicker(plain);
     else if(isZoom) sendZoomConfirmation(plain);
     else sendConfirmationSMS(plain);
   };
@@ -5254,16 +5260,20 @@ async function sendToHousehold(bk,mode){
     return;
   }
 
-  const label=mode==='remind'?'reminder':isZoom?'Zoom confirmation':'confirmation';
+  const label=mode==='remind'?'reminder':mode==='moved'?'change of appointment':isZoom?'Zoom confirmation':'confirmation';
   const lines=members.map(m=>'• '+m.name+' — '+[m.sms&&'SMS',m.mail&&'email'].filter(Boolean).join(' + '));
   if(optedOut.length) lines.push('(Not texting '+optedOut.map(m=>m.name).join(', ')+' — opted out)');
-  if(!confirm('Send '+label+' to household '+bk.householdRef+'?\n\n'+lines.join('\n'))) return;
+  const moveLine=mode==='moved'&&_movedFrom?'Appointment moved:\n'+fmtApptShort(_movedFrom.date,_movedFrom.start)+'  →  '+fmtApptShort(bk.date,bk.start)+'\n\n':'';
+  if(!confirm(moveLine+'Send '+label+' to household '+bk.householdRef+'?\n\n'+lines.join('\n'))) return;
 
   const mobile=tm.mobile||'07498218609';
   const d=new Date(bk.date+'T12:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'});
   const dEmail=new Date(bk.date+'T12:00:00').toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
   const link=bk.zoomShortUrl||bk.zoomJoinUrl||'';
-  const textFor=first=>isZoom
+  const movedFrom=_movedFrom;
+  const textFor=first=>mode==='moved'
+    ?smsMovedText(bk,first,mobile,movedFrom)
+    :isZoom
     ?'Hi '+first+', your Zoom session with '+bk.who+' is confirmed for '+d+' at '+bk.start+'. Join: '+link+'. Call '+mobile+' to cancel. Reply STOP to opt out.'
     :mode==='confirm'
       ?'Hi '+first+', your appt with '+bk.who+' is confirmed for '+d+' at '+bk.start+', Room 34, Canute Suite, Royal Mail House, Terminus Ter, Southampton SO14 3FD. Call '+mobile+' to cancel. Reply STOP to opt out.'
@@ -5306,6 +5316,54 @@ async function sendToHousehold(bk,mode){
   }
   alert((sent.length?'✓ '+label.charAt(0).toUpperCase()+label.slice(1)+' sent to: '+sent.join(', '):'Nothing was sent.')+
     (failed.length?'\n\n⚠️ Problems:\n'+failed.join('\n'):''));
+}
+
+// ── Moved-appointment SMS ─────────────────────────────────────────────────
+// Holds the booking's old date/start while the contact picker is open.
+// Not cleared by closeCP() so it survives the couples (2 of 2) hand-off.
+let _movedFrom=null;
+function fmtApptShort(date,start){
+  return new Date(date+'T12:00:00').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'})+' at '+start;
+}
+function smsMovedText(bk,first,mobile,from){
+  from=from||_movedFrom||{};
+  const where=bk.isOnlineSession?'':', Room 34, Canute Suite, Royal Mail House, Terminus Ter, Southampton SO14 3FD';
+  return 'Hi '+first+', your appt with '+bk.who+' on '+fmtApptShort(from.date,from.start)+
+    ' has been moved to '+fmtApptShort(bk.date,bk.start)+where+
+    '. Call '+(mobile||'07498218609')+' if this doesn\'t suit. Reply STOP to opt out.';
+}
+async function offerMovedSMS(prev,bk){
+  if(!bk||bk.who!==S.me) return;              // only your own clients, with your own SMS account
+  if(!bk.note&&!bk.householdRef) return;      // no client attached
+  if(bk.date<ds(new Date())) return;          // moved into the past — nothing to tell them
+  const tm=getTM();
+  if(!tm.enabled||!tm.user||!tm.key) return;
+  _movedFrom={date:prev.date,start:prev.start};
+  // Household bookings (individual, couple or family): sendToHousehold looks up
+  // everyone sharing the ref and shows ONE prompt listing who will be texted.
+  if(bk.householdRef){ sendToHousehold(bk,'moved'); return; }
+  if(!confirm('Appointment moved:\n'+fmtApptShort(prev.date,prev.start)+'  →  '+fmtApptShort(bk.date,bk.start)+
+    '\n\nText '+(bk.note||'the client')+' about the change?')) return;
+  openMovedPicker(bk);
+}
+// Contact picker for a moved booking with no household ref (or none found in TextMagic).
+function openMovedPicker(bk){
+  if(!_movedFrom) return;
+  const prev=_movedFrom;
+  _cpBid=bk.id;
+  _cpMode='moved';
+  _cancelledBooking=null;
+  const couple=bk.couples&&bk.client1&&bk.client2;
+  _couplesPartner=couple?{booking:bk,name:bk.client2}:null;
+  const firstName=couple?bk.client1:bk.note;
+  document.getElementById('cp-title').textContent='Appointment moved — '+firstName+(couple?' (1 of 2)':'');
+  document.getElementById('cp-search').value=firstName;
+  document.getElementById('cp-binfo').textContent='Moved: '+fmtApptShort(prev.date,prev.start)+' → '+fmtApptShort(bk.date,bk.start)+' · '+firstName+(couple?' (1 of 2)':'');
+  const wrap=document.getElementById('cp-preview-wrap');
+  if(wrap) wrap.style.display='none';
+  document.getElementById('cp-results').innerHTML='<p style="color:#8A8479;text-align:center;padding:16px;font-size:13px;">Searching for "'+xe(firstName)+'"…</p>';
+  document.getElementById('cp-modal').classList.remove('off');
+  setTimeout(searchCP,500);
 }
 
 // ── Confirmation SMS ──────────────────────────────────────────────────────
@@ -5487,7 +5545,9 @@ async function previewContact(encName,encPhone,encEmail=''){
   const first=name.split(' ')[0];
   const isZoomMode=_cpMode==='zoom-confirm';
   const shortLink=bk.zoomShortUrl||bk.zoomJoinUrl||'';
-  const text=isCancel
+  const text=_cpMode==='moved'
+    ?smsMovedText(bk,first,mobile)
+    :isCancel
     ?'Hi '+first+', your appt with '+bk.who+' on '+dLong+' at '+bk.start+' has been cancelled. Please call '+mobile+' to rebook. Sorry for any inconvenience.'
     :isZoomMode
       ?'Hi '+first+', your Zoom session with '+bk.who+' is confirmed for '+d+' at '+bk.start+'. Join: '+shortLink+'. Call '+mobile+' to cancel. Reply STOP to opt out.'
@@ -5509,7 +5569,7 @@ async function previewContact(encName,encPhone,encEmail=''){
       <div style="font-size:12px;color:#8A8479;margin-bottom:10px;">${xe(phone)}</div>
       <button onclick="selectContact('${encName}','${encPhone}')"
         style="width:100%;padding:12px;background:#1A1814;color:#fff;border:none;border-radius:8px;font-size:15px;font-weight:600;cursor:pointer;">
-        📱 ${_cpMode==='cancel'?'Send cancellation to':_cpMode==='zoom-confirm'?'Send Zoom confirmation to':'Send SMS to'} ${xe(name)}
+        📱 ${_cpMode==='moved'?'Send change notice to':_cpMode==='cancel'?'Send cancellation to':_cpMode==='zoom-confirm'?'Send Zoom confirmation to':'Send SMS to'} ${xe(name)}
       </button>
       <button onclick="clearPreview()"
         style="width:100%;margin-top:6px;padding:8px;border:1px solid #E5E0D8;border-radius:8px;background:#fff;font-size:13px;cursor:pointer;color:#8A8479;">
@@ -5584,14 +5644,16 @@ async function selectContact(encName,encPhone,contactId){
   const dLong=new Date(bk.date+'T12:00:00').toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'});
   const first=name.split(' ')[0];
   const ta=document.getElementById('cp-preview-text');
-  const defaultText=isCancel
+  const defaultText=_cpMode==='moved'
+    ?smsMovedText(bk,first,mobile)
+    :isCancel
     ?'Hi '+first+', your appt with '+bk.who+' on '+dLong+' at '+bk.start+' has been cancelled. Please call '+mobile+' to rebook. Sorry for any inconvenience.'
     :isConfirm
       ?'Hi '+first+', your appt with '+bk.who+' is confirmed for '+d+' at '+bk.start+', Room 34, Canute Suite, Royal Mail House, Terminus Ter, Southampton SO14 3FD. Call '+mobile+' to cancel. Reply STOP to opt out.'
       :'Note: Hi '+first+', you have an appt with '+bk.who+' in Room 34, Canute Suite, Royal Mail House, Terminus Ter, Southampton SO14 3FD on '+d+' at '+bk.start+'. Call '+mobile+'. Reply STOP to opt out.';
   const text=ta&&ta.value.trim()?ta.value.trim():defaultText;
   const isZoomMode2=_cpMode==='zoom-confirm';
-  const label=isCancel?'cancellation':isZoomMode2?'Zoom confirmation':isConfirm?'confirmation':'reminder';
+  const label=_cpMode==='moved'?'change of appointment':isCancel?'cancellation':isZoomMode2?'Zoom confirmation':isConfirm?'confirmation':'reminder';
   const logB=bk; // capture NOW before closeCP() clears _cancelledBooking
   const savedCouplesPartner=_couplesPartner; // capture BEFORE closeCP nulls it
   const savedCpMode=_cpMode;                 // capture BEFORE closeCP resets it
@@ -5650,7 +5712,7 @@ async function selectContact(encName,encPhone,contactId){
       }
       alert('✓ '+(label.charAt(0).toUpperCase()+label.slice(1))+' SMS sent to '+name);
       // If couples booking, open picker for second person
-      if(savedCouplesPartner&&(savedCpMode==='confirm'||savedCpMode==='remind')){
+      if(savedCouplesPartner&&(savedCpMode==='confirm'||savedCpMode==='remind'||savedCpMode==='moved')){
         const partner=savedCouplesPartner;
         const currentMode=savedCpMode;
         setTimeout(()=>{
@@ -5661,10 +5723,10 @@ async function selectContact(encName,encPhone,contactId){
           if(!S.bookings.find(x=>x.id===partner.booking.id)){
             S.bookings.push(partner.booking);
           }
-          const modeLabel=currentMode==='remind'?'Reminder':'Confirmation';
+          const modeLabel=currentMode==='remind'?'Reminder':currentMode==='moved'?'Appointment moved':'Confirmation';
           document.getElementById('cp-title').textContent=modeLabel+' — '+partner.name+' (2 of 2)';
           document.getElementById('cp-search').value=partner.name;
-          document.getElementById('cp-binfo').textContent='Send '+currentMode+' to: '+partner.name+' (2 of 2)';
+          document.getElementById('cp-binfo').textContent='Send '+(currentMode==='moved'?'change notice':currentMode)+' to: '+partner.name+' (2 of 2)';
           const wrap=document.getElementById('cp-preview-wrap');
           if(wrap) wrap.style.display='none';
           document.getElementById('cp-results').innerHTML='<p style="color:#8A8479;text-align:center;padding:16px;font-size:13px;">Searching for "'+xe(partner.name)+'"…</p>';
