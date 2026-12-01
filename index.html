@@ -3138,7 +3138,7 @@ function bookingPeople(b, isZoom){
   let names;
   if(c1&&c2) names=[c1,c2];
   else if(c1&&note.includes(' & ')&&note.toLowerCase().startsWith(c1.toLowerCase())) names=note.split(' & '); // family (3+ names)
-  else names=[isZoom?(c1||note):(note||c1)];
+  else names=(isZoom?(c1||note):(note||c1)).split(/\s+(?:&|and)\s+/i); // "Nick Jamison and Suzy Jamison" typed as one name
   const seen=new Set(), out=[];
   names.map(n=>(n||'').trim()).filter(Boolean).forEach(n=>{
     const k=n.toLowerCase(); if(!seen.has(k)){seen.add(k);out.push(n);}
