@@ -1092,27 +1092,41 @@ if (action === 'createZoom') {
             });
             if (!contacts.length) return ok({ found: false, items: [] });
 
-            const nr = tmGet(e, '/contacts/' + contacts[0].id + '/notes?limit=50&page=1');
-            if (nr.getResponseCode() !== 200) return fail('Could not read notes (HTTP ' + nr.getResponseCode() + ')');
-            const notes = JSON.parse(nr.getContentText()).resources || [];
-
+            // Check every matching contact, not just the first: a client can have an
+            // older contact (e.g. from booking SMS) alongside the one the intake
+            // Worker wrote to, and the notes/Company may only be on the newer one.
             const seen = {};
             const items = [];
-            notes.forEach(function (n) {
-                const text = String(n.note || n.text || '');
-                const head = text.match(/^(.+?) intake form/m);
-                if (!head) return; // not a note written by the Worker
-                const refM = text.match(/^Household reference: (.+?)\.?$/m);
-                const alsoM = text.match(/^Also on this form: (.+?)\.?$/m);
-                const key = head[1] + '|' + (refM ? refM[1] : '');
-                if (seen[key]) return;
-                seen[key] = true;
-                items.push({
-                    type: head[1].trim(),
-                    ref: refM ? refM[1].trim() : '',
-                    also: alsoM ? alsoM[1].trim() : ''
+            var noteErr = '';
+            contacts.forEach(function (c) {
+                const nr = tmGet(e, '/contacts/' + c.id + '/notes?limit=50&page=1');
+                if (nr.getResponseCode() !== 200) { noteErr = 'HTTP ' + nr.getResponseCode(); return; }
+                (JSON.parse(nr.getContentText()).resources || []).forEach(function (n) {
+                    const text = String(n.note || n.text || '');
+                    const head = text.match(/^(.+?) intake form/m);
+                    if (!head) return; // not a note written by the Worker
+                    const refM = text.match(/^Household reference: (.+?)\.?$/m);
+                    const alsoM = text.match(/^Also on this form: (.+?)\.?$/m);
+                    const key = head[1] + '|' + (refM ? refM[1] : '');
+                    if (seen[key]) return;
+                    seen[key] = true;
+                    items.push({
+                        type: head[1].trim(),
+                        ref: refM ? refM[1].trim() : '',
+                        also: alsoM ? alsoM[1].trim() : ''
+                    });
                 });
             });
+            // The ref that drives household SMS lives in the Company field — show it
+            // even if no intake note carries it.
+            contacts.forEach(function (c) {
+                const ref = String(c.companyName || '').trim();
+                if (!ref || items.some(function (it) { return it.ref === ref; })) return;
+                const blank = items.find(function (it) { return !it.ref; });
+                if (blank) blank.ref = ref;
+                else items.push({ type: 'Household', ref: ref, also: '' });
+            });
+            if (!items.length && noteErr) return fail('Could not read notes (' + noteErr + ')');
             return ok({ found: true, items: items });
         } catch (err) { return fail(err.message); }
     }
