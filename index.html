@@ -3130,26 +3130,39 @@ function setClientPerson(name){
   renderClients();
 }
 
+// The individual people a booking is for. Couples/family bookings count once
+// for each person, so every partner gets their own entry in the Clients tab.
+function bookingPeople(b, isZoom){
+  const note=(b.note||'').trim();
+  const c1=(b.client1||'').trim(), c2=(b.client2||'').trim();
+  let names;
+  if(c1&&c2) names=[c1,c2];
+  else if(c1&&note.includes(' & ')&&note.toLowerCase().startsWith(c1.toLowerCase())) names=note.split(' & '); // family (3+ names)
+  else names=[isZoom?(c1||note):(note||c1)];
+  const seen=new Set(), out=[];
+  names.map(n=>(n||'').trim()).filter(Boolean).forEach(n=>{
+    const k=n.toLowerCase(); if(!seen.has(k)){seen.add(k);out.push(n);}
+  });
+  return out;
+}
+
 function getClientData(){
-  // Build client list from booking notes for selected person only
+  // Build client list from bookings for selected person only — one entry per individual
   const person=clientPerson||S.me||pName(S.people[0]);
   const clients={};
-  S.bookings.forEach(b=>{
-    if(!b.note||!b.note.trim()) return;
+  const add=(b,isZoom)=>{
     if(b.who!==person) return;
-    const name=b.note.trim();
-    if(!clients[name]) clients[name]={name,visits:[],bookedBy:new Set()};
-    clients[name].visits.push({...b,_isZoom:false});
-    clients[name].bookedBy.add(b.who);
-  });
-  // Also include Zoom sessions — client name stored in client1
-  (S.zoomBookings||[]).forEach(b=>{
-    const name=(b.client1||b.note||'').trim();
-    if(!name||b.who!==person) return;
-    if(!clients[name]) clients[name]={name,visits:[],bookedBy:new Set()};
-    clients[name].visits.push({...b,_isZoom:true});
-    clients[name].bookedBy.add(b.who);
-  });
+    const people=bookingPeople(b,isZoom);
+    people.forEach(name=>{
+      const key=name.toLowerCase();
+      if(!clients[key]) clients[key]={name,visits:[],bookedBy:new Set()};
+      const withWho=people.filter(n=>n.toLowerCase()!==key);
+      clients[key].visits.push({...b,_isZoom:isZoom,_with:withWho});
+      clients[key].bookedBy.add(b.who);
+    });
+  };
+  S.bookings.forEach(b=>add(b,false));
+  (S.zoomBookings||[]).forEach(b=>add(b,true));
   // Sort visits by date for each client
   Object.values(clients).forEach(c=>{
     c.visits.sort((a,b)=>a.date.localeCompare(b.date));
@@ -3158,12 +3171,12 @@ function getClientData(){
     c.lastVisit=pastV.length?pastV[pastV.length-1]:null;
     c.nextVisit=c.visits.find(v=>v.date>=todayStr)||null;
     c.totalBooked=c.visits.length;
+    c.jointCount=c.visits.filter(v=>v._with.length).length;
     c.dnaCount=c.visits.filter(v=>v.dna).length;
     c.totalVisits=c.totalBooked; // DNAs still count as sessions — shown separately
   });
   return Object.values(clients).sort((a,b)=>b.totalVisits-a.totalVisits);
 }
-
 
 async function loadHousehold(ci, name) {
     const box = document.getElementById('hh-' + ci); if (!box) return;
@@ -3219,7 +3232,7 @@ function renderClients(){
         <div style="flex:1;min-width:0;">
           <div style="font-size:15px;font-weight:500;margin-bottom:2px;">${xe(c.name)}</div>
           <div style="font-size:12px;color:#8A8479;">
-            ${c.totalVisits===1?'First visit':'Returning client'}
+            ${c.totalVisits===1?'First visit':'Returning client'}${c.jointCount?' · '+c.jointCount+' joint session'+(c.jointCount===1?'':'s'):''}
           </div>
           <div id="hh-${ci}" style="margin-top:4px;"><button type="button" data-name="${xe(c.name).replace(/"/g, '&quot;')}" onclick="loadHousehold(${ci},this.dataset.name)" style="padding:3px 10px;font-size:11px;border:1px solid #E5E0D8;border-radius:99px;background:#fff;color:#8A8479;cursor:pointer;font-family:inherit;">👪 Household info</button></div>
         </div>
@@ -3254,6 +3267,7 @@ function renderClients(){
             const isPast=v.date<today;
             const vc=col(v.who);
             const zoomBadge=v._isZoom?'<span style="font-size:10px;background:#E8F4FD;color:#185FA5;border-radius:99px;padding:1px 6px;margin-left:2px;">📹 Zoom</span>':'';
+            const withBadge=v._with&&v._with.length?'<span style="font-size:10px;background:#EDE7F6;color:#3D1C5A;border-radius:99px;padding:1px 6px;margin-left:2px;">👥 with '+xe(v._with.join(' & '))+'</span>':'';
             const dnaBadge=v.dna?'<span style="font-size:10px;background:#FDECEA;color:#C0392B;border-radius:99px;padding:1px 6px;margin-left:2px;font-weight:600;">DNA</span>':'';
             // Owner can mark/unmark DNA on today's and past sessions
             const canDNA=v.who===S.me&&v.date<=today;
@@ -3261,7 +3275,7 @@ function renderClients(){
               style="font-size:10px;padding:2px 7px;border:1px solid ${v.dna?'#C0392B':'#E5E0D8'};border-radius:6px;background:${v.dna?'#C0392B':'#fff'};color:${v.dna?'#fff':'#8A8479'};cursor:pointer;font-family:inherit;flex-shrink:0;">${v.dna?'DNA ✓':'DNA?'}</button>`:'';
             return`<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #F7F5F0;font-size:13px;color:${isPast?'#8A8479':'#1A1814'};">
               <div style="width:6px;height:6px;border-radius:50%;background:${v.dna?'#C0392B':v._isZoom?'#185FA5':vc.mid};flex-shrink:0;"></div>
-              <span style="flex:1;">${vd}${zoomBadge}${dnaBadge}</span>
+              <span style="flex:1;">${vd}${zoomBadge}${withBadge}${dnaBadge}</span>
               <span style="color:#8A8479;">${v.start}–${v.end}</span>
               <span style="font-size:11px;padding:1px 6px;border-radius:99px;background:${vc.bg};color:${vc.fg};">${xe(v.who)}</span>
               ${dnaBtn}
