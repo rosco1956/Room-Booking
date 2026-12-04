@@ -3178,14 +3178,14 @@ function getClientData(){
   return Object.values(clients).sort((a,b)=>b.totalVisits-a.totalVisits);
 }
 
-async function loadHousehold(ci, name) {
+async function loadHousehold(ci, name, ref) {
     const box = document.getElementById('hh-' + ci); if (!box) return;
     const note = t => '<span style="font-size:12px;color:#8A8479;">' + t + '</span>';
     const tm = getTM();
     if (!tm.enabled || !tm.user || !tm.key) { box.innerHTML = note('Turn on SMS in My SMS settings to look up TextMagic.'); return; }
     box.innerHTML = note('Looking up…');
     try {
-        const j = await gasAction({ action: 'tmClientHousehold', tmUser: tm.user, tmKey: tm.key, name: name });
+        const j = await gasAction({ action: 'tmClientHousehold', tmUser: tm.user, tmKey: tm.key, name: name, ref: ref || '' });
         if (!j.found) { box.innerHTML = note('Not found in TextMagic'); return; }
         if (!j.items.length) { box.innerHTML = note('No intake form details yet'); return; }
         box.innerHTML = j.items.map(it => '<span style="display:inline-block;font-size:11px;padding:3px 9px;border-radius:99px;background:#EDE7F6;color:#3D1C5A;margin:2px 4px 2px 0;">' +
@@ -3234,7 +3234,7 @@ function renderClients(){
           <div style="font-size:12px;color:#8A8479;">
             ${c.totalVisits===1?'First visit':'Returning client'}${c.jointCount?' · '+c.jointCount+' joint session'+(c.jointCount===1?'':'s'):''}
           </div>
-          <div id="hh-${ci}" style="margin-top:4px;"><button type="button" data-name="${xe(c.name).replace(/"/g, '&quot;')}" onclick="loadHousehold(${ci},this.dataset.name)" style="padding:3px 10px;font-size:11px;border:1px solid #E5E0D8;border-radius:99px;background:#fff;color:#8A8479;cursor:pointer;font-family:inherit;">👪 Household info</button></div>
+          <div id="hh-${ci}" style="margin-top:4px;"><button type="button" data-name="${xe(c.name).replace(/"/g, '&quot;')}" data-ref="${xe(([...c.visits].reverse().find(v=>v.householdRef)||{}).householdRef||'').replace(/"/g, '&quot;')}" onclick="loadHousehold(${ci},this.dataset.name,this.dataset.ref)" style="padding:3px 10px;font-size:11px;border:1px solid #E5E0D8;border-radius:99px;background:#fff;color:#8A8479;cursor:pointer;font-family:inherit;">👪 Household info</button></div>
         </div>
         <!-- Visit count badge -->
         <div style="text-align:center;flex-shrink:0;">

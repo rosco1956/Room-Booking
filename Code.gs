@@ -277,8 +277,11 @@ function findHouseholdContacts_(ref, tmUser, tmKey) {
         if (r.getResponseCode() === 200) found = (JSON.parse(r.getContentText()).resources || []).filter(matches);
     } catch (err) { Logger.log('Household search error: ' + err.message); }
 
-    // 2. Fallback: page through all contacts and match Company exactly
-        if (!found.length && /^[a-z]-\d{4}-\d{3}$/i.test(String(ref).trim())) {
+    // 2. Page through all contacts and match Company exactly. TextMagic's search
+    //    can miss a newly added contact (e.g. the second partner whose intake form
+    //    arrived late), so do this whenever fewer than two members were found —
+    //    not only when the search found nobody. Duplicates are removed below.
+        if (found.length < 2 && /^[a-z]-\d{4}-\d{3}$/i.test(String(ref).trim())) {
         for (var page = 1; page <= 30; page++) {
             try {
                 const r2 = UrlFetchApp.fetch(TM + '/contacts?limit=100&page=' + page, {
@@ -1087,9 +1090,32 @@ if (action === 'createZoom') {
             if (!name) return fail('No name');
             const sr = tmGet(e, '/contacts/search?limit=5&page=1&query=' + encodeURIComponent(name));
             if (sr.getResponseCode() !== 200) return fail('Contact search failed');
-            const contacts = (JSON.parse(sr.getContentText()).resources || []).filter(function (c) {
+            var contacts = (JSON.parse(sr.getContentText()).resources || []).filter(function (c) {
                 return nameMatches(c, name);
             });
+            // Fallback 1: search on each part of the name separately — TextMagic's
+            // search often misses a full "First Last" query for new contacts.
+            if (!contacts.length) {
+                const parts = name.trim().split(/\s+/).filter(function (p) { return p.length > 1; });
+                const byId = {};
+                parts.forEach(function (p) {
+                    const r = tmGet(e, '/contacts/search?limit=20&page=1&query=' + encodeURIComponent(p));
+                    if (r.getResponseCode() !== 200) return;
+                    (JSON.parse(r.getContentText()).resources || []).forEach(function (c) {
+                        if (nameMatches(c, name)) byId[c.id] = c;
+                    });
+                });
+                contacts = Object.keys(byId).map(function (k) { return byId[k]; });
+            }
+            // Fallback 2: the booking carries a household ref — find the household
+            // members by their Company field and pick this person by first name.
+            const hhRef = String(e.parameter.ref || '').trim();
+            if (!contacts.length && hhRef) {
+                const first = name.trim().split(/\s+/)[0].toLowerCase();
+                contacts = findHouseholdContacts_(hhRef, e.parameter.tmUser || '', e.parameter.tmKey || '')
+                    .filter(function (m) { return String(m.firstName || '').toLowerCase() === first; })
+                    .map(function (m) { return { id: m.id, firstName: m.firstName, companyName: hhRef }; });
+            }
             if (!contacts.length) return ok({ found: false, items: [] });
 
             // Check every matching contact, not just the first: a client can have an
