@@ -535,11 +535,45 @@ function doGetInner(e) {
         } catch (err) { return fail(err.message); }
     }
 
+    if (action === 'smsOff') {
+        try {
+            const op = e.parameter.op || 'list';
+            if (op === 'list') return ok({ list: smsOffEntries_() });
+            const lock = LockService.getScriptLock();
+            lock.waitLock(10000);
+            try {
+                const props = PropertiesService.getScriptProperties();
+                var list = [];
+                try { list = JSON.parse(props.getProperty('SMS_OFF_LIST') || '[]'); } catch (x) { list = []; }
+                const phone = (e.parameter.phone || '').trim();
+                const key = smsDigits_(phone);
+                if (!key) return fail('Missing phone number');
+                if (op === 'add') {
+                    if (!list.some(function (o) { return smsDigits_(o.phone) === key; }))
+                        list.push({ name: (e.parameter.name || '').trim(), phone: phone,
+                                    addedAt: new Date().toISOString(), addedBy: e.parameter.who || '' });
+                } else if (op === 'remove') {
+                    list = list.filter(function (o) { return smsDigits_(o.phone) !== key; });
+                    // also clear it from the editor-entered SMS_OFF, if it's there
+                    const legacy = (props.getProperty('SMS_OFF') || '').split(',')
+                        .map(function (x) { return x.trim(); })
+                        .filter(function (x) { return x && smsDigits_(x) !== key; });
+                    props.setProperty('SMS_OFF', legacy.join(', '));
+                } else return fail('Unknown op');
+                props.setProperty('SMS_OFF_LIST', JSON.stringify(list));
+                _smsOffCache = null;
+                return ok({ list: smsOffEntries_() });
+            } finally { lock.releaseLock(); }
+        } catch (err) { return fail(err.message); }
+    }
+
     if (action === 'tmSend') {
         try {
             const text = e.parameter.text || '';
-            const phones = e.parameter.phones || '';
-            if (!text || !phones) return fail('Missing text or phone');
+            const rawPhones = e.parameter.phones || '';
+            if (!text || !rawPhones) return fail('Missing text or phone');
+            const phones = rawPhones.split(',').map(function (x) { return x.trim(); }).filter(smsAllowed_).join(',');
+            if (!phones) return fail('Texts are switched off for this client - SMS not sent');
             const r = tmPost(e, '/messages', { text: text, phones: phones });
             const d = JSON.parse(r.getContentText());
             const code = r.getResponseCode();
@@ -1245,6 +1279,45 @@ if (action === 'createZoom') {
 function doPost(e) { return doGet(e); }
 
 // ── TextMagic helpers ────────────────────────────────────────────────────
+// SMS opt-out list. Script Property SMS_OFF holds mobile numbers (comma-
+// separated, any format, e.g. "07911 123456, +852 5123 4567") that must never
+// be texted. Every SMS send in this file checks it; email still goes out.
+var _smsOffCache = null;
+function smsDigits_(p) {
+    var n = String(p || '').replace(/\D/g, '');
+    if (n.indexOf('00') === 0) n = n.slice(2);
+    if (n.indexOf('440') === 0) n = '44' + n.slice(3);
+    if (n.charAt(0) === '0') n = '44' + n.slice(1);
+    return n;
+}
+// The app's Opt-out list (My SMS settings) is stored in SMS_OFF_LIST as JSON
+// [{name, phone, addedAt, addedBy}]. Numbers typed straight into SMS_OFF in
+// the editor still count too.
+function smsOffEntries_() {
+    var props = PropertiesService.getScriptProperties();
+    var list = [];
+    try { list = JSON.parse(props.getProperty('SMS_OFF_LIST') || '[]'); } catch (e) { list = []; }
+    (props.getProperty('SMS_OFF') || '').split(',').forEach(function (p) {
+        p = p.trim();
+        if (p && !list.some(function (o) { return smsDigits_(o.phone) === smsDigits_(p); }))
+            list.push({ name: '', phone: p, addedAt: '', addedBy: 'editor' });
+    });
+    return list;
+}
+function smsOffList_() {
+    if (_smsOffCache === null) {
+        _smsOffCache = smsOffEntries_().map(function (o) { return smsDigits_(o.phone); }).filter(Boolean);
+    }
+    return _smsOffCache;
+}
+function smsAllowed_(phone) {
+    if (!phone) return false;
+    if (smsOffList_().indexOf(smsDigits_(phone)) > -1) {
+        Logger.log('SMS off for ' + phone + ' - not sent');
+        return false;
+    }
+    return true;
+}
 function tmAuth(e) {
     return { 'X-TM-Username': e.parameter.tmUser || '', 'X-TM-Key': e.parameter.tmKey || '' };
 }
@@ -1329,7 +1402,7 @@ function dailyReminders() {
             const dRef = Utilities.formatDate(new Date(b.date + 'T12:00:00'), Session.getScriptTimeZone(), 'EEE d MMM yyyy');
             var sentCount = 0;
             findHouseholdContacts_(b.householdRef, tmUser, tmKey).forEach(function (p) {
-                if (!p.phone) return;
+                if (!p.phone || !smsAllowed_(p.phone)) return;
                 const text = 'Note: Hi ' + p.firstName + ', you have an appt with ' + b.who +
                     ' in Room 34, Canute Suite, Royal Mail House, Terminus Ter, Southampton SO14 3FD on ' +
                     dRef + ' at ' + b.start + '. Call ' + tmMobile + '. Reply STOP to opt out.';
@@ -1377,7 +1450,7 @@ function dailyReminders() {
                     }
                 }
             } catch (err) { Logger.log('Contact search error: ' + err.message); return; }
-            if (!clientPhone) return;
+            if (!clientPhone || !smsAllowed_(clientPhone)) return;
             const text = 'Note: Hi ' + clientFirstName + ', you have an appt with ' + b.who +
                 ' in Room 34, Canute Suite, Royal Mail House, Terminus Ter, Southampton SO14 3FD on ' +
                 d + ' at ' + b.start + '. Call ' + tmMobile + '. Reply STOP to opt out.';
@@ -1447,7 +1520,7 @@ function dailyReminders() {
                 const first = clientName.split(' ')[0];
                 const phone = contact.phone || '';
                 const email = contact.email || '';
-                if (phone) {
+                if (phone && smsAllowed_(phone)) {
                     const smsText = 'Note: Hi ' + first + ', your Zoom session with ' + b.who + ' is on ' + d + ' at ' + b.start +
                         '. Join: ' + joinUrl + '. Call ' + tmMobile + ' to cancel. Reply STOP to opt out.';
                     const smsR = UrlFetchApp.fetch(TM + '/messages', {
@@ -1808,7 +1881,7 @@ function checkZettlePaymentsInner_() {
 // (prepay categories, sent once payment is matched).
 // Sends one Zoom reminder (SMS and/or email) to one person.
 function sendZoomReminderTo_(b, first, phone, email, d, joinUrl, tmUser, tmKey, tmMobile) {
-    if (phone) {
+    if (phone && smsAllowed_(phone)) {
         const smsText = 'Note: Hi ' + first + ', your Zoom session with ' + b.who + ' is on ' + d + ' at ' + b.start +
             '. Join: ' + joinUrl + '. Call ' + tmMobile + ' to cancel. Reply STOP to opt out.';
         const smsR = UrlFetchApp.fetch(TM + '/messages', {
@@ -2003,6 +2076,8 @@ function sendPaymentReceiptInternal(b, record) {
         }
         if (!phone) {
           result.errors.push('no mobile found in TextMagic for ' + clientName);
+        } else if (!smsAllowed_(phone)) {
+          result.errors.push('texts are switched off for ' + clientName);
         } else {
           var text = 'Hi ' + firstName + ', payment of ' + amount + ' received ' + paidDate +
             ' for your Zoom session with ' + b.who + ' on ' + sessionDate + ' at ' + b.start +

@@ -133,7 +133,7 @@ body.dark #search-results{background:#252220;border-color:#3A3530;}
     </div>
     <div style="border-top:1px solid #E5E0D8;padding-top:12px;margin-bottom:4px;">
       <div style="font-size:14px;font-weight:500;margin-bottom:6px;">Opt-out list</div>
-      <p style="font-size:12px;color:#8A8479;margin-bottom:10px;">Clients who have replied STOP. No SMS will be sent to these numbers.</p>
+      <p style="font-size:12px;color:#8A8479;margin-bottom:10px;">Clients who have asked not to be texted. No SMS will be sent to these numbers by anyone in the practice; emails still go.</p>
       <div id="tm-optout-list" style="max-height:140px;overflow-y:auto;margin-bottom:8px;"></div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
         <input class="inp" type="text" id="tm-optout-name" placeholder="Client name" style="font-size:13px;padding:7px 10px;" aria-label="Opt-out client name"/>
@@ -4687,6 +4687,7 @@ function openTM(){
   document.getElementById('tm-test-res').style.display='none';
   tmToggle();
   renderOptOuts();
+  loadOptOuts();
   document.getElementById('tm-modal').classList.remove('off');
 }
 function closeTM(){document.getElementById('tm-modal').classList.add('off');}
@@ -5080,36 +5081,56 @@ function updateSMSStatus(){
   }
 }
 
-// ── Opt-out list (stored locally per user) ───────────────────────────────
-function getOptOuts(){
-  return JSON.parse(localStorage.getItem('tm_optout_'+S.me)||'[]');
+// ── Opt-out list (stored on the server, shared by everyone) ───────────────
+// The server checks this list before every SMS (reminders, confirmations,
+// cancellations, receipts). Email is unaffected.
+let _optOuts=[];
+function optDigits(p){
+  let n=String(p||'').replace(/\D/g,'');
+  if(n.startsWith('00')) n=n.slice(2);
+  if(n.startsWith('440')) n='44'+n.slice(3);
+  if(n.startsWith('0')) n='44'+n.slice(1);
+  return n;
 }
-function saveOptOuts(list){
-  localStorage.setItem('tm_optout_'+S.me,JSON.stringify(list));
-}
+function getOptOuts(){ return _optOuts; }
 function isOptedOut(phone){
   if(!phone) return false;
-  const clean=phone.replace(/\s/g,'');
-  return getOptOuts().some(o=>o.phone.replace(/\s/g,'')===clean);
+  const k=optDigits(phone);
+  return _optOuts.some(o=>optDigits(o.phone)===k);
 }
-function addOptOut(){
+async function loadOptOuts(){
+  try{
+    // One-off: move any list saved only in this browser up to the server
+    const local=JSON.parse(localStorage.getItem('tm_optout_'+S.me)||'[]');
+    for(const o of local){
+      await gasAction({action:'smsOff',op:'add',name:o.name||'',phone:o.phone,who:S.me||''});
+    }
+    if(local.length) localStorage.removeItem('tm_optout_'+S.me);
+    const j=await gasAction({action:'smsOff',op:'list'});
+    _optOuts=j.list||[];
+  }catch(e){ console.warn('Opt-out list load failed:',e.message); }
+  renderOptOuts();
+}
+async function addOptOut(){
   const name=document.getElementById('tm-optout-name').value.trim();
   const phone=document.getElementById('tm-optout-phone').value.trim();
   if(!name||!phone){alert('Please enter both a name and phone number.');return;}
-  const list=getOptOuts();
-  if(list.some(o=>o.phone.replace(/\s/g,'')===phone.replace(/\s/g,''))){
-    alert('That number is already on the opt-out list.');return;
-  }
-  list.push({name,phone,addedAt:new Date().toISOString()});
-  saveOptOuts(list);
-  document.getElementById('tm-optout-name').value='';
-  document.getElementById('tm-optout-phone').value='';
-  renderOptOuts();
+  if(isOptedOut(phone)){alert('That number is already on the opt-out list.');return;}
+  try{
+    const j=await gasAction({action:'smsOff',op:'add',name,phone,who:S.me||''});
+    _optOuts=j.list||[];
+    document.getElementById('tm-optout-name').value='';
+    document.getElementById('tm-optout-phone').value='';
+    renderOptOuts();
+  }catch(e){alert('Could not save opt-out: '+e.message);}
 }
-function removeOptOut(phone){
-  if(!confirm('Remove this number from the opt-out list?')) return;
-  saveOptOuts(getOptOuts().filter(o=>o.phone!==phone));
-  renderOptOuts();
+async function removeOptOut(phone){
+  if(!confirm('Remove this number from the opt-out list? They will get texts again.')) return;
+  try{
+    const j=await gasAction({action:'smsOff',op:'remove',phone});
+    _optOuts=j.list||[];
+    renderOptOuts();
+  }catch(e){alert('Could not remove: '+e.message);}
 }
 function renderOptOuts(){
   const el=document.getElementById('tm-optout-list'); if(!el)return;
@@ -5121,8 +5142,8 @@ function renderOptOuts(){
   el.innerHTML=list.map(o=>`
     <div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #F0EDE8;font-size:13px;">
       <div style="flex:1;">
-        <div style="font-weight:500;">${xe(o.name)}</div>
-        <div style="color:#8A8479;font-size:11px;">${xe(o.phone)} · opted out ${fmtStamp(o.addedAt)}</div>
+        <div style="font-weight:500;">${xe(o.name||'(no name)')}</div>
+        <div style="color:#8A8479;font-size:11px;">${xe(o.phone)}${o.addedAt?' · opted out '+fmtStamp(o.addedAt):''}</div>
       </div>
       <button onclick="removeOptOut('${xe(o.phone)}')" style="color:#CCC;font-size:18px;border:none;background:none;cursor:pointer;padding:2px 6px;">×</button>
     </div>`).join('');
