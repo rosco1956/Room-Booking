@@ -775,7 +775,7 @@ body.dark #search-results{background:#252220;border-color:#3A3530;}
                             </div>
                             <div>
                                 <label class="lbl" for="z-prepay-email">Client email</label>
-                                <input class="inp" type="email" id="z-prepay-email" placeholder="client@example.com" />
+                                <input class="inp" type="email" id="z-prepay-email" placeholder="client@example.com" oninput="this.dataset.touched='1';this.dataset.auto='0'" />
                             </div>
                             <div style="margin-top:10px;">
                                 <label class="lbl" for="z-receipt">Send receipt by</label>
@@ -3426,7 +3426,7 @@ function toggleZoomPrepay(){
   header.style.background=on?'#FFF3CD':'#F7F5F0';
   header.style.borderColor=on?'#C9A84C':'transparent';
   document.getElementById('z-prepay-label').textContent=on?'💳 Prepayment required':'Require prepayment';
-  if(on) prefillReceiptMethod();
+  if(on){ prefillReceiptMethod(); prefillPrepayEmail(); }
 }
 
 // ── Receipt preference, remembered per client ────────────────────────────
@@ -3460,6 +3460,25 @@ function prefillReceiptMethod(){
     :'Sent once, automatically, when payment is received';
 }
 function isZoomPrepay(){return document.getElementById('z-prepay-toggle').checked;}
+
+// Fills the prepayment email from the household's TextMagic contacts (found via
+// the householdRef). The typed client's own address is used first; otherwise
+// the first household member with an email. Never overwrites an address typed by hand.
+function prefillPrepayEmail(){
+  const el=document.getElementById('z-prepay-email');
+  if(!el||!isZoomPrepay()) return;
+  if(el.dataset.touched==='1') return;
+  if(el.value.trim()&&el.dataset.auto!=='1') return;
+  const ref=(document.getElementById('z-ref').value||'').trim().toLowerCase();
+  const known=_hhMembers['z-ref'];
+  if(!ref||!known||String(known.ref).toLowerCase()!==ref) return;
+  const withEmail=(known.members||[]).filter(m=>m.email&&String(m.email).includes('@'));
+  if(!withEmail.length) return;
+  const typed=(document.getElementById('z-client').value||'').trim().toLowerCase();
+  const pick=withEmail.find(m=>typed&&String(m.name||'').trim().toLowerCase()===typed)||withEmail[0];
+  el.value=String(pick.email).trim();
+  el.dataset.auto='1';
+}
 
 // Attempts to create a real Zoom meeting via the createZoom GAS action.
 // Shared by doZoomBooking (initial attempt) and _retryPendingZoom (automatic
@@ -3636,6 +3655,8 @@ async function doZoomBooking(){
     document.getElementById('z-prepay-row').style.display='none';
     document.getElementById('z-prepay-amount').value='';
     document.getElementById('z-prepay-email').value='';
+    delete document.getElementById('z-prepay-email').dataset.touched;
+    delete document.getElementById('z-prepay-email').dataset.auto;
     document.getElementById('z-prepay-header').style.background='#F7F5F0';
     document.getElementById('z-prepay-header').style.borderColor='transparent';
     document.getElementById('z-prepay-label').textContent='Require prepayment';
@@ -5212,6 +5233,7 @@ function hhRenderHint(hintId,ref,members){
   if(!ref){hhResetHint(hintId);return;}
   const refId=HH_HINT_TO_REF[hintId];
   if(refId){ _hhMembers[refId]={ref,members}; hhSyncCouples(refId); }
+  if(refId==='z-ref') prefillPrepayEmail();
   if(!members.length){
     h.style.color='#B8860B';
     h.textContent='⚠️ Nobody in TextMagic has '+ref+' in their Company field yet — messages will fall back to the normal contact picker.';
