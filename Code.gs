@@ -841,6 +841,7 @@ if (action === 'createZoom') {
           var zb4 = (record4.zoomBookings||[]).find(function(b){ return b.id === id; });
           if (zb4) {
             zb4.paymentLink = paymentLink;
+            if (firstName && firstName !== 'there') zb4.payerFirstName = firstName;
             if (!zb4.paymentLinkSentAt) zb4.paymentLinkSentAt = new Date().toISOString();
             zb4.chaseCount = zb4.chaseCount || 0;
             writeRecord(trimRecord(record4));
@@ -1826,7 +1827,7 @@ function checkZettlePaymentsInner_() {
     try {
       sendPaymentRequestEmailInternal({
         to: b.clientEmail,
-        firstName: (b.note || b.client1 || '').split(' ')[0] || 'there',
+        firstName: b.payerFirstName || (b.note || b.client1 || '').split(' ')[0] || 'there',
         who: b.who,
         date: Utilities.formatDate(new Date(b.date + 'T12:00:00'), Session.getScriptTimeZone(), 'EEE d MMM yyyy'),
         start: b.start,

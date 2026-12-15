@@ -3584,6 +3584,16 @@ async function doZoomBooking(){
   const zEndMins=zh*60+zm+zoomDurMins;
   const zEndTime=p2(Math.floor(zEndMins/60)%24)+':'+p2(zEndMins%60);
 
+  // Who the payment request email is for: the household member whose email
+  // address was used, so the greeting matches the recipient.
+  let payerFirstName='';
+  if(requirePrepay){
+    const known=_hhMembers['z-ref'];
+    const em=clientEmail.toLowerCase();
+    const m=known&&(known.members||[]).find(x=>String(x.email||'').trim().toLowerCase()===em);
+    if(m&&m.firstName) payerFirstName=m.firstName;
+  }
+
   // Store placeholder details but DON'T add to list yet
   const placeholder={
     id:pendingId, pendingId:pendingId,
@@ -3594,6 +3604,7 @@ async function doZoomBooking(){
     ...(category&&{category}),
     ...(householdRef&&{householdRef}),
     ...(requirePrepay&&{requirePrepay:true,expectedAmount,clientEmail,receiptMethod,paymentStatus:'awaiting'}),
+    ...(payerFirstName&&{payerFirstName}),
     zoomJoinUrl:'', zoomShortUrl:'', zoomPassword:'',
     zoomStartUrl:'', isZoom:true, pending:true,
     updated:new Date().toISOString()
@@ -4135,6 +4146,24 @@ function renderZoomList(){
 // Prompts for the iZettle payment link, then emails it to the client
 // instead of the Zoom join link (which stays held back until payment
 // is matched by checkZettlePayments on the backend).
+// Greeting name for the payment request email. Prefers the household member
+// whose email address the request is going to; otherwise greets both partners
+// of a couple, so the name never belongs to the wrong person.
+async function resolvePayerFirstName(zb){
+  if(zb.payerFirstName) return zb.payerFirstName;
+  const email=String(zb.clientEmail||'').trim().toLowerCase();
+  if(zb.householdRef&&email){
+    try{
+      const res=await hhLookup({ref:zb.householdRef});
+      const m=res&&(res.members||[]).find(x=>String(x.email||'').trim().toLowerCase()===email);
+      if(m&&m.firstName) return m.firstName;
+    }catch(e){ console.warn('Payer lookup:',e.message); }
+  }
+  const f=s=>String(s||'').trim().split(/\s+/)[0];
+  if(zb.couples&&zb.client1&&zb.client2) return f(zb.client1)+' and '+f(zb.client2);
+  return f(zb.note||zb.client1)||'there';
+}
+
 async function sendZoomPaymentLink(zbId){
   const zb=S.zoomBookings.find(b=>String(b.id)===String(zbId));
   if(!zb){alert('Booking not found.');return;}
@@ -4148,7 +4177,7 @@ async function sendZoomPaymentLink(zbId){
   const urlMatch=pasted.match(/https?:\/\/\S+/);
   if(!urlMatch){alert('That doesn\'t look like it contains a link — please paste the iZettle payment link again.');return;}
   const paymentLink=urlMatch[0].replace(/[.,;:!?)\]]+$/,''); // trim trailing punctuation
-  const first=(zb.note||zb.client1||'').split(' ')[0]||'there';
+  const first=await resolvePayerFirstName(zb);
   const d=new Date(zb.date+'T12:00:00').toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
   const tm=getTM();
   const mobile=(tm&&tm.mobile)||'07498218609';
