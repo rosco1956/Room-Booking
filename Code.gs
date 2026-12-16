@@ -1827,7 +1827,10 @@ function checkZettlePaymentsInner_() {
     try {
       sendPaymentRequestEmailInternal({
         to: b.clientEmail,
-        firstName: b.payerFirstName || (b.note || b.client1 || '').split(' ')[0] || 'there',
+        firstName: b.payerFirstName ||
+          ((b.couples && b.client1 && b.client2)
+            ? b.client1.split(' ')[0] + ' and ' + b.client2.split(' ')[0]
+            : (b.note || b.client1 || '').split(' ')[0]) || 'there',
         who: b.who,
         date: Utilities.formatDate(new Date(b.date + 'T12:00:00'), Session.getScriptTimeZone(), 'EEE d MMM yyyy'),
         start: b.start,
@@ -1916,15 +1919,26 @@ function sendZoomConfirmationEmailInternal(b) {
     seen[k] = true;
     recipients.push({ email: String(email).trim(), firstName: first || 'there' });
   }
-  addRecipient(b.clientEmail, (b.note || '').split(' ')[0]);
+  var members = [];
   if (b.householdRef) {
     var props = PropertiesService.getScriptProperties();
     var tmUser = props.getProperty('tm_user_' + b.who) || '';
     var tmKey = props.getProperty('tm_key_' + b.who) || '';
     try {
-      findHouseholdContacts_(b.householdRef, tmUser, tmKey).forEach(function (p) { addRecipient(p.email, p.firstName); });
+      members = findHouseholdContacts_(b.householdRef, tmUser, tmKey);
     } catch (err) { Logger.log('Household confirmation lookup failed: ' + err.message); }
   }
+  // The booking's own email address is greeted by its owner: the household
+  // member with that address, else the recorded payer, else both partners of a
+  // couple — never just whoever happens to be named first on the booking.
+  var wantEmail = String(b.clientEmail || '').trim().toLowerCase();
+  var owner = members.find(function (m) { return String(m.email || '').trim().toLowerCase() === wantEmail; });
+  var ownerFirst = (owner && owner.firstName) || b.payerFirstName ||
+    ((b.couples && b.client1 && b.client2)
+      ? b.client1.split(' ')[0] + ' and ' + b.client2.split(' ')[0]
+      : (b.note || '').split(' ')[0]);
+  addRecipient(b.clientEmail, ownerFirst);
+  members.forEach(function (p) { addRecipient(p.email, p.firstName); });
   if (!recipients.length) throw new Error('No email address for confirmation');
   recipients.forEach(function (r) { sendZoomConfirmationEmailTo_(b, r.email, r.firstName); });
 }
@@ -2005,7 +2019,22 @@ function sendPaymentReceiptInternal(b, record) {
   var tz = Session.getScriptTimeZone();
   var tmMobile = props.getProperty('tm_mobile_' + b.who) || '07498218609';
   var clientName = b.client1 || b.note || '';
-  var firstName = clientName.split(' ')[0] || 'there';
+  var displayName = b.note || clientName;   // full booking name, e.g. both partners
+  // The receipt goes to whoever paid: the household member whose email address
+  // the payment request was sent to (their email and mobile, their first name).
+  var payer = null;
+  if (b.householdRef && b.clientEmail) {
+    try {
+      var rUser = props.getProperty('tm_user_' + b.who) || '';
+      var rKey = props.getProperty('tm_key_' + b.who) || '';
+      var wantEmail = String(b.clientEmail).trim().toLowerCase();
+      payer = findHouseholdContacts_(b.householdRef, rUser, rKey).find(function (m) {
+        return String(m.email || '').trim().toLowerCase() === wantEmail;
+      }) || null;
+    } catch (err) { Logger.log('Receipt payer lookup failed: ' + err.message); }
+  }
+  if (payer && payer.name) clientName = payer.name;
+  var firstName = (payer && payer.firstName) || b.payerFirstName || clientName.split(' ')[0] || 'there';
   var sessionDate = Utilities.formatDate(new Date(b.date + 'T12:00:00'), tz, 'EEE d MMM yyyy');
   var paidDate = Utilities.formatDate(new Date(b.paidAt || new Date()), tz, 'd MMM yyyy');
   var amount = '£' + Number(b.expectedAmount || 0).toFixed(2);
@@ -2029,7 +2058,7 @@ function sendPaymentReceiptInternal(b, record) {
           '<p style="margin:0 0 8px;">Hi ' + firstName + ',</p>' +
           '<p style="margin:0 0 20px;">Thank you — your payment has been received. Please keep this email as your receipt.</p>' +
           '<table style="width:100%;border-collapse:collapse;background:#fff;border:1px solid #E5E0D8;border-radius:8px;font-size:14px;">' +
-          '<tr><td style="padding:10px 16px;color:#8A8479;">Client</td><td style="padding:10px 16px;text-align:right;">' + clientName + '</td></tr>' +
+          '<tr><td style="padding:10px 16px;color:#8A8479;">Client</td><td style="padding:10px 16px;text-align:right;">' + displayName + '</td></tr>' +
           '<tr><td style="padding:10px 16px;color:#8A8479;border-top:1px solid #F0EDE8;">Session</td><td style="padding:10px 16px;text-align:right;border-top:1px solid #F0EDE8;">Zoom session with ' + b.who + category + '</td></tr>' +
           '<tr><td style="padding:10px 16px;color:#8A8479;border-top:1px solid #F0EDE8;">Date &amp; time</td><td style="padding:10px 16px;text-align:right;border-top:1px solid #F0EDE8;">' + sessionDate + ' at ' + b.start + '</td></tr>' +
           '<tr><td style="padding:10px 16px;color:#8A8479;border-top:1px solid #F0EDE8;">Date paid</td><td style="padding:10px 16px;text-align:right;border-top:1px solid #F0EDE8;">' + paidDate + '</td></tr>' +
@@ -2041,7 +2070,7 @@ function sendPaymentReceiptInternal(b, record) {
         var plain =
           'Hi ' + firstName + ',\n\n' +
           'Thank you — your payment has been received. Please keep this email as your receipt.\n\n' +
-          'Client: ' + clientName + '\n' +
+          'Client: ' + displayName + '\n' +
           'Session: Zoom session with ' + b.who + category + '\n' +
           'Date & time: ' + sessionDate + ' at ' + b.start + '\n' +
           'Date paid: ' + paidDate + '\n' +
@@ -2069,8 +2098,8 @@ function sendPaymentReceiptInternal(b, record) {
         var searchR = UrlFetchApp.fetch(TM + '/contacts/search?limit=5&page=1&query=' + encodeURIComponent(clientName), {
           method: 'GET', headers: { 'X-TM-Username': tmUser, 'X-TM-Key': tmKey }, muteHttpExceptions: true
         });
-        var phone = '';
-        if (searchR.getResponseCode() === 200) {
+        var phone = (payer && payer.phone) || '';
+        if (!phone && searchR.getResponseCode() === 200) {
           var contacts = JSON.parse(searchR.getContentText()).resources || [];
           var match = contacts.find(function (c) { return nameMatches(c, clientName); });
           if (match) phone = match.phone || '';
