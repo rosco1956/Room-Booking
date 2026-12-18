@@ -123,12 +123,12 @@ body.dark #search-results{background:#252220;border-color:#3A3530;}
     <div id="tm-test-res" style="font-size:13px;padding:8px 12px;border-radius:8px;display:none;margin-bottom:10px;"></div>
     <div style="background:#F7F5F0;border-radius:8px;padding:12px 14px;margin-bottom:12px;">
       <div style="font-size:11px;font-weight:500;color:#8A8479;text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px;">Confirmation SMS template</div>
-      <div style="font-size:13px;color:#1A1814;line-height:1.6;font-style:italic;">"Hi [Firstname], your appt with [Your name] is confirmed for [Date] at [Time], Room 34, Canute Suite, Royal Mail House, Terminus Ter, Southampton SO14 3FD. Call [your mobile] to cancel. Reply STOP to opt out."</div>
+      <div style="font-size:13px;color:#1A1814;line-height:1.6;font-style:italic;">"Hi [Firstname], your appt with [Your name] is confirmed for [Date] at [Time], Room 34, Canute Suite, Royal Mail House, Terminus Ter, Southampton SO14 3FD. Call [your mobile] to cancel. STOP ends reminders."</div>
       <div style="font-size:11px;color:#8A8479;margin-top:4px;">Sent immediately when booking is made</div>
     </div>
     <div style="background:#F7F5F0;border-radius:8px;padding:12px 14px;margin-bottom:12px;">
       <div style="font-size:11px;font-weight:500;color:#8A8479;text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px;">Reminder SMS template</div>
-      <div style="font-size:13px;color:#1A1814;line-height:1.6;font-style:italic;">"Note: Hi [Firstname], you have an appt with [Your name] in Room 34, Canute Suite, Royal Mail House, Terminus Ter, Southampton SO14 3FD on [Date] at [Time]. Call [your mobile number]. Reply STOP to opt out."</div>
+      <div style="font-size:13px;color:#1A1814;line-height:1.6;font-style:italic;">"Hi [Firstname], appt with [Your name], Rm 34, Canute Suite, Royal Mail House, Terminus Ter, SO14 3FD, [Day Date] [Time]. Call [your mobile number]. STOP ends reminders"</div>
       <div style="font-size:11px;color:#8A8479;margin-top:4px;">~160 characters · sent 2 days before appointment</div>
     </div>
     <div style="border-top:1px solid #E5E0D8;padding-top:12px;margin-bottom:4px;">
@@ -4909,9 +4909,7 @@ async function autoSendReminders(){ // Runs on page load between 8-9am; also han
         // Always use name from booking, not from TextMagic contact
         const first=clientName.split(' ')[0];
         const mobile=tm.mobile||'07498218609';
-        const text='Note: Hi '+first+', you have an appt with '+b.who+
-          ' in Room 34, Canute Suite, Royal Mail House, Terminus Ter, Southampton SO14 3FD on '+
-          d+' at '+b.start+'. Call '+mobile+'. Reply STOP to opt out.';
+        const text=smsReminderText(b,first,mobile);
 
         const sendParams=new URLSearchParams({action:'tmSend',tmUser:tm.user,tmKey:tm.key,text,phones:contact.phone});
         const sr=await xhrFetch(GAS+'?'+sendParams);
@@ -5360,10 +5358,10 @@ async function sendToHousehold(bk,mode){
   const textFor=first=>mode==='moved'
     ?smsMovedText(bk,first,mobile,movedFrom)
     :isZoom
-    ?'Hi '+first+', your Zoom session with '+bk.who+' is confirmed for '+d+' at '+bk.start+'. Join: '+link+'. Call '+mobile+' to cancel. Reply STOP to opt out.'
+    ?'Hi '+first+', your Zoom session with '+bk.who+' is confirmed for '+d+' at '+bk.start+'. Join: '+link+'. Call '+mobile+' to cancel. STOP ends reminders.'
     :mode==='confirm'
-      ?'Hi '+first+', your appt with '+bk.who+' is confirmed for '+d+' at '+bk.start+', Room 34, Canute Suite, Royal Mail House, Terminus Ter, Southampton SO14 3FD. Call '+mobile+' to cancel. Reply STOP to opt out.'
-      :'Note: Hi '+first+', you have an appt with '+bk.who+' in Room 34, Canute Suite, Royal Mail House, Terminus Ter, Southampton SO14 3FD on '+d+' at '+bk.start+'. Call '+mobile+'. Reply STOP to opt out.';
+      ?'Hi '+first+', your appt with '+bk.who+' is confirmed for '+d+' at '+bk.start+', Room 34, Canute Suite, Royal Mail House, Terminus Ter, Southampton SO14 3FD. Call '+mobile+' to cancel. STOP ends reminders.'
+      :smsReminderText(bk,first,mobile);
 
   if(!S.smsLog) S.smsLog=[];
   const sent=[], failed=[];
@@ -5416,7 +5414,7 @@ function smsMovedText(bk,first,mobile,from){
   const where=bk.isOnlineSession?'':', Room 34, Canute Suite, Royal Mail House, Terminus Ter, Southampton SO14 3FD';
   return 'Hi '+first+', your appt with '+bk.who+' on '+fmtApptShort(from.date,from.start)+
     ' has been moved to '+fmtApptShort(bk.date,bk.start)+where+
-    '. Call '+(mobile||'07498218609')+' if this doesn\'t suit. Reply STOP to opt out.';
+    '. Call '+(mobile||'07498218609')+' if this doesn\'t suit. STOP ends reminders.';
 }
 async function offerMovedSMS(prev,bk){
   if(!bk||bk.who!==S.me) return;              // only your own clients, with your own SMS account
@@ -5452,6 +5450,12 @@ function openMovedPicker(bk){
   setTimeout(searchCP,500);
 }
 
+// ── Reminder SMS (kept to one 160-character text) ──────────────────────────
+function smsReminderText(bk,first,mobile){
+  const d=new Date(bk.date+'T12:00:00').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'}).replace(',','');
+  return 'Hi '+first+', appt with '+bk.who+', Rm 34, Canute Suite, Royal Mail House, Terminus Ter, SO14 3FD, '+
+    d+' '+bk.start+'. Call '+(mobile||'07498218609')+'. STOP ends reminders';
+}
 // ── Confirmation SMS ──────────────────────────────────────────────────────
 function smsConfirmText(booking,clientName,mobile){
   const d=new Date(booking.date+'T12:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'});
@@ -5636,10 +5640,10 @@ async function previewContact(encName,encPhone,encEmail=''){
     :isCancel
     ?'Hi '+first+', your appt with '+bk.who+' on '+dLong+' at '+bk.start+' has been cancelled. Please call '+mobile+' to rebook. Sorry for any inconvenience.'
     :isZoomMode
-      ?'Hi '+first+', your Zoom session with '+bk.who+' is confirmed for '+d+' at '+bk.start+'. Join: '+shortLink+'. Call '+mobile+' to cancel. Reply STOP to opt out.'
+      ?'Hi '+first+', your Zoom session with '+bk.who+' is confirmed for '+d+' at '+bk.start+'. Join: '+shortLink+'. Call '+mobile+' to cancel. STOP ends reminders.'
       :isConfirm
-        ?'Hi '+first+', your appt with '+bk.who+' is confirmed for '+d+' at '+bk.start+', Room 34, Canute Suite, Royal Mail House, Terminus Ter, Southampton SO14 3FD. Call '+mobile+' to cancel. Reply STOP to opt out.'
-        :'Note: Hi '+first+', you have an appt with '+bk.who+' in Room 34, Canute Suite, Royal Mail House, Terminus Ter, Southampton SO14 3FD on '+d+' at '+bk.start+'. Call '+mobile+'. Reply STOP to opt out.';
+        ?'Hi '+first+', your appt with '+bk.who+' is confirmed for '+d+' at '+bk.start+', Room 34, Canute Suite, Royal Mail House, Terminus Ter, Southampton SO14 3FD. Call '+mobile+' to cancel. STOP ends reminders.'
+        :smsReminderText(bk,first,mobile);
   const wrap=document.getElementById('cp-preview-wrap');
   const ta=document.getElementById('cp-preview-text');
   const cc=document.getElementById('cp-char-count');
@@ -5735,8 +5739,8 @@ async function selectContact(encName,encPhone,contactId){
     :isCancel
     ?'Hi '+first+', your appt with '+bk.who+' on '+dLong+' at '+bk.start+' has been cancelled. Please call '+mobile+' to rebook. Sorry for any inconvenience.'
     :isConfirm
-      ?'Hi '+first+', your appt with '+bk.who+' is confirmed for '+d+' at '+bk.start+', Room 34, Canute Suite, Royal Mail House, Terminus Ter, Southampton SO14 3FD. Call '+mobile+' to cancel. Reply STOP to opt out.'
-      :'Note: Hi '+first+', you have an appt with '+bk.who+' in Room 34, Canute Suite, Royal Mail House, Terminus Ter, Southampton SO14 3FD on '+d+' at '+bk.start+'. Call '+mobile+'. Reply STOP to opt out.';
+      ?'Hi '+first+', your appt with '+bk.who+' is confirmed for '+d+' at '+bk.start+', Room 34, Canute Suite, Royal Mail House, Terminus Ter, Southampton SO14 3FD. Call '+mobile+' to cancel. STOP ends reminders.'
+      :smsReminderText(bk,first,mobile);
   const text=ta&&ta.value.trim()?ta.value.trim():defaultText;
   const isZoomMode2=_cpMode==='zoom-confirm';
   const label=_cpMode==='moved'?'change of appointment':isCancel?'cancellation':isZoomMode2?'Zoom confirmation':isConfirm?'confirmation':'reminder';

@@ -1404,9 +1404,10 @@ function dailyReminders() {
             var sentCount = 0;
             findHouseholdContacts_(b.householdRef, tmUser, tmKey).forEach(function (p) {
                 if (!p.phone || !smsAllowed_(p.phone)) return;
-                const text = 'Note: Hi ' + p.firstName + ', you have an appt with ' + b.who +
-                    ' in Room 34, Canute Suite, Royal Mail House, Terminus Ter, Southampton SO14 3FD on ' +
-                    dRef + ' at ' + b.start + '. Call ' + tmMobile + '. Reply STOP to opt out.';
+                const dShort = Utilities.formatDate(new Date(b.date + 'T12:00:00'), Session.getScriptTimeZone(), 'EEE d MMM');
+                const text = 'Hi ' + p.firstName + ', appt with ' + b.who +
+                ', Rm 34, Canute Suite, Royal Mail House, Terminus Ter, SO14 3FD, ' +
+                dShort + ' ' + b.start + '. Call ' + tmMobile + '. STOP ends reminders';
                 try {
                     const sendR = UrlFetchApp.fetch(TM + '/messages', {
                         method: 'POST', headers: { 'X-TM-Username': tmUser, 'X-TM-Key': tmKey },
@@ -1452,9 +1453,10 @@ function dailyReminders() {
                 }
             } catch (err) { Logger.log('Contact search error: ' + err.message); return; }
             if (!clientPhone || !smsAllowed_(clientPhone)) return;
-            const text = 'Note: Hi ' + clientFirstName + ', you have an appt with ' + b.who +
-                ' in Room 34, Canute Suite, Royal Mail House, Terminus Ter, Southampton SO14 3FD on ' +
-                d + ' at ' + b.start + '. Call ' + tmMobile + '. Reply STOP to opt out.';
+            const dShort = Utilities.formatDate(new Date(b.date + 'T12:00:00'), Session.getScriptTimeZone(), 'EEE d MMM');
+            const text = 'Hi ' + clientFirstName + ', appt with ' + b.who +
+            ', Rm 34, Canute Suite, Royal Mail House, Terminus Ter, SO14 3FD, ' +
+            dShort + ' ' + b.start + '. Call ' + tmMobile + '. STOP ends reminders';
             try {
                 const sendR = UrlFetchApp.fetch(TM + '/messages', {
                     method: 'POST', headers: { 'X-TM-Username': tmUser, 'X-TM-Key': tmKey },
@@ -1523,7 +1525,7 @@ function dailyReminders() {
                 const email = contact.email || '';
                 if (phone && smsAllowed_(phone)) {
                     const smsText = 'Note: Hi ' + first + ', your Zoom session with ' + b.who + ' is on ' + d + ' at ' + b.start +
-                        '. Join: ' + joinUrl + '. Call ' + tmMobile + ' to cancel. Reply STOP to opt out.';
+                        '. Join: ' + joinUrl + '. Call ' + tmMobile + ' to cancel. STOP ends reminders.';
                     const smsR = UrlFetchApp.fetch(TM + '/messages', {
                         method: 'POST', headers: { 'X-TM-Username': tmUser, 'X-TM-Key': tmKey },
                         contentType: 'application/x-www-form-urlencoded',
@@ -1887,7 +1889,7 @@ function checkZettlePaymentsInner_() {
 function sendZoomReminderTo_(b, first, phone, email, d, joinUrl, tmUser, tmKey, tmMobile) {
     if (phone && smsAllowed_(phone)) {
         const smsText = 'Note: Hi ' + first + ', your Zoom session with ' + b.who + ' is on ' + d + ' at ' + b.start +
-            '. Join: ' + joinUrl + '. Call ' + tmMobile + ' to cancel. Reply STOP to opt out.';
+            '. Join: ' + joinUrl + '. Call ' + tmMobile + ' to cancel. STOP ends reminders.';
         const smsR = UrlFetchApp.fetch(TM + '/messages', {
             method: 'POST', headers: { 'X-TM-Username': tmUser, 'X-TM-Key': tmKey },
             contentType: 'application/x-www-form-urlencoded',
@@ -2111,7 +2113,7 @@ function sendPaymentReceiptInternal(b, record) {
         } else {
           var text = 'Hi ' + firstName + ', payment of ' + amount + ' received ' + paidDate +
             ' for your Zoom session with ' + b.who + ' on ' + sessionDate + ' at ' + b.start +
-            '. Thank you - this is your receipt. Reply STOP to opt out.';
+            '. Thank you - this is your receipt. STOP end reminders.';
           var sendR = UrlFetchApp.fetch(TM + '/messages', {
             method: 'POST', headers: { 'X-TM-Username': tmUser, 'X-TM-Key': tmKey },
             contentType: 'application/x-www-form-urlencoded',
