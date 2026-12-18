@@ -5411,10 +5411,11 @@ function fmtApptShort(date,start){
 }
 function smsMovedText(bk,first,mobile,from){
   from=from||_movedFrom||{};
-  const where=bk.isOnlineSession?'':', Room 34, Canute Suite, Royal Mail House, Terminus Ter, Southampton SO14 3FD';
-  return 'Hi '+first+', your appt with '+bk.who+' on '+fmtApptShort(from.date,from.start)+
-    ' has been moved to '+fmtApptShort(bk.date,bk.start)+where+
-    '. Call '+(mobile||'07498218609')+' if this doesn\'t suit. STOP ends reminders.';
+  const where=bk.isOnlineSession?'':', same room';
+  const when=(dt,st)=>new Date(dt+'T12:00:00').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'}).replace(',','')+' '+st;
+  return 'Hi '+first+', appt with '+bk.who+' moved from '+when(from.date,from.start)+
+    ' to '+when(bk.date,bk.start)+where+
+    '. Call '+(mobile||'07498218609')+' if this doesn\'t suit. STOP ends reminders';
 }
 async function offerMovedSMS(prev,bk){
   if(!bk||bk.who!==S.me) return;              // only your own clients, with your own SMS account
